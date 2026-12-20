@@ -286,6 +286,8 @@ let effects = [];
 let camera = { x: 23, y: 23 };
 let pendingSolo = false;
 let reconnectTimer = null;
+// declared early: showView('title') during init calls updateTouchUI()
+const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 let muted = false;
 let audioCtx = null;
 
@@ -636,7 +638,6 @@ let mouse = { x: 0, y: 0, down: false, seen: false };
 let skillQueued = false;
 let touchMove = { x: 0, y: 0, active: false };
 const touchButtons = { attack: false, dodge: false, skill: false, act: false, potion: false };
-const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 function updateTouchUI() {
   $('touch-ui').classList.toggle('hidden', !(isTouchDevice && gameState === 'playing'));
 }

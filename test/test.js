@@ -55,6 +55,72 @@ async function input(client, overrides) {
 }
 
 async function main() {
+  // ---- unit: client script loads and renders (TDZ/init regression) ----
+  // The browser client once died during init (showView -> updateTouchUI ->
+  // isTouchDevice TDZ), so the render loop never started and the dungeon
+  // stayed black in production while server tests all passed.
+  console.log('[unit] client load + render');
+  try {
+    const fs = require('fs');
+    const vm = require('vm');
+    const counter = {};
+    const makeCtx = () => new Proxy({}, {
+      get(t, prop) {
+        if (prop === 'createRadialGradient' || prop === 'createLinearGradient') return () => ({ addColorStop() {} });
+        if (prop === 'measureText') return () => ({ width: 10 });
+        if (typeof prop === 'string') return () => { counter[prop] = (counter[prop] || 0) + 1; };
+        return undefined;
+      },
+      set() { return true; },
+    });
+    const makeEl = () => ({
+      children: [], style: {}, dataset: {}, value: '', textContent: '', className: '', disabled: false,
+      width: 132, height: 132, _html: '',
+      classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, f) { if (f) this._s.add(c); else this._s.delete(c); }, contains(c) { return this._s.has(c); } },
+      addEventListener() {}, appendChild(c) { this.children.push(c); return c; },
+      getContext() { return makeCtx(); },
+      querySelectorAll() { return []; }, querySelector() { return makeEl(); },
+      set innerHTML(v) { this._html = v; this.children = []; }, get innerHTML() { return this._html; },
+    });
+    const elements = {};
+    const sandbox = {
+      console,
+      document: {
+        getElementById(id) { if (!elements[id]) elements[id] = makeEl(); return elements[id]; },
+        createElement() { return makeEl(); },
+        body: makeEl(), addEventListener() {},
+      },
+      window: { innerWidth: 390, innerHeight: 844, devicePixelRatio: 2, addEventListener() {} },
+      navigator: { maxTouchPoints: 0 },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      location: { protocol: 'http:', host: 'localhost' },
+      requestAnimationFrame() {},
+      setTimeout, clearTimeout, setInterval, clearInterval,
+      WebSocket: class {},
+      performance: { now: () => Date.now() },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'client.js'), 'utf8'), sandbox);
+    check('client script loads without init error', typeof sandbox.handleMessage === 'function' && typeof sandbox.frame === 'function');
+    sandbox.handleMessage({ type: 'joined', code: 'ABC234', you: 'p1', token: 't', host: true });
+    sandbox.handleMessage({ type: 'lobby', code: 'ABC234', hostId: 'p1', state: 'lobby', players: [{ id: 'p1', name: 'テスト', cls: 'knight', connected: true }] });
+    check('lobby shows room code and member', elements['room-code'].textContent === 'ABC234' && elements['member-list'].children.length === 1,
+      `code=${elements['room-code'].textContent} members=${elements['member-list'].children.length}`);
+    const tiles = '1'.repeat(46 * 46);
+    sandbox.handleMessage({ type: 'map', floor: 1, w: 46, h: 46, tiles, stairs: { x: 5, y: 5 }, entrance: { x: 23, y: 23 }, fountain: null, you: 'p1' });
+    sandbox.handleMessage({
+      type: 'state', floor: 1, t: Date.now(), lootGold: 0, lootItems: 0,
+      players: [{ id: 'p1', name: 'テスト', cls: 'knight', x: 23.5, y: 23.5, hp: 150, maxHp: 150, facing: 0, downed: false, dead: false, bleed: 0, rescue: 0, potions: 2, skillCd: 0, dodgeCd: 0, shield: false, moving: false, connected: true, hurt: false }],
+      enemies: [], projectiles: [], drops: [], chests: [], traps: [],
+      stairs: { x: 5, y: 5 }, entrance: { x: 23, y: 23 }, portal: null, fountain: null, boss: null, events: [],
+    });
+    for (let i = 0; i < 5; i++) sandbox.frame(1000 + i * 16);
+    check('dungeon frame actually draws tiles', (counter.fill || 0) > 50, `fill calls=${counter.fill || 0}`);
+  } catch (e) {
+    check('client script loads without init error', false, e.message);
+  }
+
   // ---- unit: dungeon generation reachability ----
   console.log('[unit] dungeon generation');
   const { generateDungeon } = require(path.join(__dirname, '..', 'server.js'));
