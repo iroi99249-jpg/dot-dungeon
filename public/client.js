@@ -933,19 +933,43 @@ const darknessCanvas = document.createElement('canvas');
 let lastFrame = performance.now();
 let elapsed = 0;
 
+// ?debug=1 shows an on-screen diagnostic overlay (render errors, state)
+const DEBUG = /[?&]debug=1/.test(location.search || '');
+let debugEl = null, frameCount = 0, drawOkCount = 0, lastRenderError = '';
+if (DEBUG) {
+  debugEl = document.createElement('div');
+  debugEl.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99;background:rgba(0,0,0,.82);color:#9fe8ff;' +
+    'font:11px monospace;padding:8px;border-radius:8px;max-width:92vw;white-space:pre-wrap;pointer-events:none';
+  document.body.appendChild(debugEl);
+  window.addEventListener('error', (e) => { lastRenderError = 'window: ' + (e.message || e.type); });
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
   lastFrame = now;
   elapsed += dt;
+  frameCount++;
   try {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = false;
-    if (gameState === 'playing' && mapData && snapshot) drawGame(dt);
+    if (gameState === 'playing' && mapData && snapshot) { drawGame(dt); drawOkCount++; }
     else drawBackdrop(dt);
   } catch (e) {
     // never let a render exception kill the loop
+    lastRenderError = String(e && e.message || e);
     console.error('render error', e);
+  }
+  if (DEBUG && debugEl && frameCount % 20 === 0) {
+    debugEl.textContent =
+      `state=${gameState} code=${roomCode} map=${!!mapData} snap=${!!snapshot} ` +
+      `players=${snapshot && snapshot.players ? snapshot.players.length : '-'}\n` +
+      `cam=${camera.x.toFixed(1)},${camera.y.toFixed(1)} view=${viewW}x${viewH} dpr=${dpr} ` +
+      `canvas=${canvas.width}x${canvas.height}\n` +
+      `frames=${frameCount} drawOk=${drawOkCount} explored=${explored.size}\n` +
+      `err=${lastRenderError || 'none'}`;
   }
 }
 requestAnimationFrame(frame);
