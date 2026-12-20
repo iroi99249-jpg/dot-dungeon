@@ -488,6 +488,7 @@ function handleMessage(msg) {
       for (let i = 0; i < tiles.length && i < str.length; i++) tiles[i] = str[i] === '1' ? 1 : 0;
       mapData = { w: msg.w, h: msg.h, tiles, floor: msg.floor };
       predicted = null;
+      visibleCache = { key: '', set: new Set() };
       explored = new Set();
       renderPos.clear();
       particles = []; floaters = []; effects = [];
@@ -1070,6 +1071,38 @@ function updateParticles(dt, screenSpace) {
   ctx.globalAlpha = 1;
 }
 
+// ---- field of view: tiles visible from the character (walls block sight) ----
+const VIEW_RADIUS = 9.5;
+let visibleCache = { key: '', set: new Set() };
+function hasLineOfSight(x0, y0, x1, y1) {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(1, Math.ceil(dist / 0.22));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const tx = Math.floor(x0 + (x1 - x0) * t);
+    const ty = Math.floor(y0 + (y1 - y0) * t);
+    if (tx === Math.floor(x1) && ty === Math.floor(y1)) continue;
+    if (!isFloorTile(tx, ty)) return false;
+  }
+  return true;
+}
+function computeVisible(px, py, floorNum) {
+  const key = `${floorNum}:${Math.floor(px)},${Math.floor(py)}`;
+  if (visibleCache.key === key) return visibleCache.set;
+  const set = new Set();
+  const cx = Math.floor(px), cy = Math.floor(py);
+  const R = Math.ceil(VIEW_RADIUS);
+  for (let ty = cy - R; ty <= cy + R; ty++) {
+    for (let tx = cx - R; tx <= cx + R; tx++) {
+      if (tx < 0 || ty < 0 || tx >= mapData.w || ty >= mapData.h) continue;
+      if (Math.hypot(tx + 0.5 - px, ty + 0.5 - py) > VIEW_RADIUS) continue;
+      if (hasLineOfSight(px, py, tx + 0.5, ty + 0.5)) set.add(ty * mapData.w + tx);
+    }
+  }
+  visibleCache = { key, set };
+  return set;
+}
+
 function drawGame(dt) {
   const zoom = zoomLevel();
   const players = Array.isArray(snapshot.players) ? snapshot.players : [];
@@ -1087,16 +1120,12 @@ function drawGame(dt) {
     camera.y += (rp.y - camera.y) * k;
     if (Math.hypot(rp.x - camera.x, rp.y - camera.y) > 8) { camera.x = rp.x; camera.y = rp.y; }
   }
-  // explored tiles for minimap
-  for (const p of players) {
-    const px = Math.floor(p.x), py = Math.floor(p.y);
-    for (let y = py - 6; y <= py + 6; y++) {
-      for (let x = px - 6; x <= px + 6; x++) {
-        if (x < 0 || y < 0 || x >= mapData.w || y >= mapData.h) continue;
-        if (Math.hypot(x - p.x, y - p.y) <= 6.2) explored.add(y * mapData.w + x);
-      }
-    }
-  }
+  // field of view from own character (or spectated ally when dead)
+  const viewSrc = (me && !me.dead && predicted) ? predicted : (camTarget || me || { x: camera.x, y: camera.y });
+  const floorNum = snapshot.floor || mapData.floor || 1;
+  const visible = computeVisible(viewSrc.x, viewSrc.y, floorNum);
+  const isVisibleAt = (x, y) => visible.has(Math.floor(y) * mapData.w + Math.floor(x));
+  for (const k of visible) explored.add(k);
 
   // background
   ctx.fillStyle = '#070a12';
@@ -1113,16 +1142,23 @@ function drawGame(dt) {
       const tile = mapData.tiles[ty * mapData.w + tx];
       const c = project(tx + 0.5, ty + 0.5, 0);
       if (c.x < -90 || c.x > viewW + 90 || c.y < -90 || c.y > viewH + 90) continue;
+      // fog of war: unseen tiles are hidden; explored ones show dimmed
+      const tKey = ty * mapData.w + tx;
+      const vis = visible.has(tKey);
+      if (!vis && !explored.has(tKey)) continue;
+      const dim = !vis;
       if (tile === 1) {
+        if (dim) ctx.globalAlpha = 0.3;
         drawFloorTile(tx, ty, c, zoom, floor);
+        if (dim) ctx.globalAlpha = 1;
       } else {
         const floorSE = isFloorTile(tx + 1, ty) || isFloorTile(tx, ty + 1);
         const floorNW = isFloorTile(tx - 1, ty) || isFloorTile(tx, ty - 1);
         if (!floorSE && !floorNW) continue;
         const tall = floorSE && !floorNW;
         const medium = floorSE && floorNW;
-        drawables.push({ sort: tx + ty, kind: 'wall', tx, ty, tall, medium });
-        if (tall && tileHash(tx * 3 + 1, ty * 7 + 2) < 0.16) {
+        drawables.push({ sort: tx + ty, kind: 'wall', tx, ty, tall, medium, dim });
+        if (vis && tall && tileHash(tx * 3 + 1, ty * 7 + 2) < 0.16) {
           torches.push({ x: tx + 0.5, y: ty + 0.5 });
         }
       }
@@ -1131,14 +1167,16 @@ function drawGame(dt) {
 
   // objects & entities as sorted drawables
   const addObj = (kind, x, y, data) => drawables.push({ sort: x + y, kind, x, y, data });
-  if (snapshot.stairs) addObj('stairs', snapshot.stairs.x, snapshot.stairs.y, snapshot.stairs);
-  if (snapshot.entrance) addObj('portal', snapshot.entrance.x, snapshot.entrance.y, { entrance: true });
-  if (snapshot.portal) addObj('portal', snapshot.portal.x, snapshot.portal.y, {});
-  if (snapshot.fountain) addObj('fountain', snapshot.fountain.x, snapshot.fountain.y, snapshot.fountain);
-  for (const t of (snapshot.traps || [])) addObj('trap', t.x, t.y, t);
-  for (const c of (snapshot.chests || [])) addObj('chest', c.x, c.y, c);
-  for (const d of (snapshot.drops || [])) addObj('drop', d.x, d.y, d);
+  // things outside the field of view are not shown
+  if (snapshot.stairs && isVisibleAt(snapshot.stairs.x, snapshot.stairs.y)) addObj('stairs', snapshot.stairs.x, snapshot.stairs.y, snapshot.stairs);
+  if (snapshot.entrance && isVisibleAt(snapshot.entrance.x, snapshot.entrance.y)) addObj('portal', snapshot.entrance.x, snapshot.entrance.y, { entrance: true });
+  if (snapshot.portal && isVisibleAt(snapshot.portal.x, snapshot.portal.y)) addObj('portal', snapshot.portal.x, snapshot.portal.y, {});
+  if (snapshot.fountain && isVisibleAt(snapshot.fountain.x, snapshot.fountain.y)) addObj('fountain', snapshot.fountain.x, snapshot.fountain.y, snapshot.fountain);
+  for (const t of (snapshot.traps || [])) if (isVisibleAt(t.x, t.y)) addObj('trap', t.x, t.y, t);
+  for (const c of (snapshot.chests || [])) if (isVisibleAt(c.x, c.y)) addObj('chest', c.x, c.y, c);
+  for (const d of (snapshot.drops || [])) if (isVisibleAt(d.x, d.y)) addObj('drop', d.x, d.y, d);
   for (const e of enemies) {
+    if (!isVisibleAt(e.x, e.y)) continue;
     const rp = smoothedPos('e', e.id, e.x, e.y, dt);
     addObj('enemy', rp.x, rp.y, e);
   }
@@ -1148,7 +1186,11 @@ function drawGame(dt) {
   }
   drawables.sort((a, b) => a.sort - b.sort);
   for (const d of drawables) {
-    if (d.kind === 'wall') drawWall(d.tx, d.ty, d.tall, d.medium, zoom, floor);
+    if (d.kind === 'wall') {
+      if (d.dim) ctx.globalAlpha = 0.3;
+      drawWall(d.tx, d.ty, d.tall, d.medium, zoom, floor);
+      if (d.dim) ctx.globalAlpha = 1;
+    }
     else if (d.kind === 'stairs') drawStairs(d.x, d.y, zoom);
     else if (d.kind === 'portal') drawPortal(d.x, d.y, zoom, d.data.entrance);
     else if (d.kind === 'fountain') drawFountain(d.x, d.y, zoom, d.data.used);
@@ -1162,6 +1204,7 @@ function drawGame(dt) {
 
   // projectiles
   for (const pr of (snapshot.projectiles || [])) {
+    if (!isVisibleAt(pr.x, pr.y)) continue;
     const s = project(pr.x, pr.y, 0.55);
     const ang = Math.atan2((pr.vx + pr.vy) * 0.5, (pr.vx - pr.vy));
     ctx.strokeStyle = pr.kind === 'light' ? '#ffe9a8' : '#e8e4d8';
