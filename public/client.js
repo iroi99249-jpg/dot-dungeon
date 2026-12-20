@@ -960,6 +960,7 @@ function frame(now) {
   } catch (e) {
     // never let a render exception kill the loop
     lastRenderError = String(e && e.message || e);
+    window.__ddRenderError = lastRenderError;
     console.error('render error', e);
   }
   if (DEBUG && debugEl && frameCount % 20 === 0) {
@@ -1249,7 +1250,7 @@ function drawPortal(x, y, zoom, entrance) {
     ctx.strokeStyle = entrance ? `rgba(110,231,160,${0.75 - i * 0.18})` : `rgba(85,214,245,${0.8 - i * 0.18})`;
     ctx.lineWidth = 3.5 * zoom;
     ctx.beginPath();
-    ctx.ellipse(c.x, c.y - 16 * zoom, r * 0.62, r, elapsed * (1.4 + i * 0.5), elapsed * (1.4 + i * 0.5) + Math.PI * 1.45);
+    ctx.ellipse(c.x, c.y - 16 * zoom, r * 0.62, r, elapsed * (1.4 + i * 0.5), 0, Math.PI * 1.45);
     ctx.stroke();
   }
   const grad = ctx.createRadialGradient(c.x, c.y - 16 * zoom, 2, c.x, c.y - 16 * zoom, 34 * zoom);

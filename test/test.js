@@ -66,9 +66,17 @@ async function main() {
     const counter = {};
     const makeCtx = () => new Proxy({}, {
       get(t, prop) {
-        if (prop === 'createRadialGradient' || prop === 'createLinearGradient') return () => ({ addColorStop() {} });
+        if (prop === 'createRadialGradient' || prop === 'createLinearGradient') return (...a) => {
+          if (a.length < 6) throw new Error(`${prop}: 6 arguments required, but only ${a.length} present`);
+          return { addColorStop() {} };
+        };
         if (prop === 'measureText') return () => ({ width: 10 });
-        if (typeof prop === 'string') return () => { counter[prop] = (counter[prop] || 0) + 1; };
+        if (typeof prop === 'string') return (...a) => {
+          // mirror real Canvas arity errors (a 6-arg ellipse once broke prod)
+          if (prop === 'ellipse' && a.length < 7) throw new Error(`ellipse: 7 arguments required, but only ${a.length} present`);
+          if (prop === 'arc' && a.length < 5) throw new Error(`arc: 5 arguments required, but only ${a.length} present`);
+          counter[prop] = (counter[prop] || 0) + 1;
+        };
         return undefined;
       },
       set() { return true; },
@@ -117,6 +125,7 @@ async function main() {
     });
     for (let i = 0; i < 5; i++) sandbox.frame(1000 + i * 16);
     check('dungeon frame actually draws tiles', (counter.fill || 0) > 50, `fill calls=${counter.fill || 0}`);
+    check('no render error during dungeon frame', !sandbox.window.__ddRenderError, String(sandbox.window.__ddRenderError || ''));
   } catch (e) {
     check('client script loads without init error', false, e.message);
   }
