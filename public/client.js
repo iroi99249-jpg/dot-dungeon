@@ -487,6 +487,7 @@ function handleMessage(msg) {
       const str = String(msg.tiles || '');
       for (let i = 0; i < tiles.length && i < str.length; i++) tiles[i] = str[i] === '1' ? 1 : 0;
       mapData = { w: msg.w, h: msg.h, tiles, floor: msg.floor };
+      predicted = null;
       explored = new Set();
       renderPos.clear();
       particles = []; floaters = []; effects = [];
@@ -694,12 +695,16 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     const max = rect.width / 2 - 8;
     if (len > max) { dx = dx / len * max; dy = dy / len * max; }
     setKnob(dx, dy);
-    touchMove = { x: dx / max, y: dy / max, active: len > 8 };
+    // small deadzone + boosted magnitude so movement starts immediately
+    const mag = Math.min(1, (len / max) * 1.35);
+    const dlen = Math.hypot(dx, dy);
+    const inv = dlen > 0.001 ? mag / dlen : 0;
+    touchMove = { x: dx * inv, y: dy * inv, active: len > 3 };
   }
 })();
 function bindTouchButton(id, key) {
   const el = $(id);
-  const on = (e) => { e.preventDefault(); touchButtons[key] = true; el.classList.add('pressed'); };
+  const on = (e) => { e.preventDefault(); touchButtons[key] = true; el.classList.add('pressed'); sendInputNow(); };
   const off = (e) => { e.preventDefault(); touchButtons[key] = false; el.classList.remove('pressed'); };
   el.addEventListener('touchstart', on, { passive: false });
   el.addEventListener('touchend', off, { passive: false });
@@ -735,20 +740,10 @@ function computeInput() {
 
   const me = myPlayer();
   if (isTouchDevice && !mouse.seen) {
-    // auto-aim at nearest enemy
-    input.autoAim = true;
-    let best = null, bestD = 8;
-    if (me && snapshot && Array.isArray(snapshot.enemies)) {
-      for (const e of snapshot.enemies) {
-        const d = Math.hypot(e.x - me.x, e.y - me.y);
-        if (d < bestD) { bestD = d; best = e; }
-      }
-    }
-    if (me && best) {
-      const d = Math.hypot(best.x - me.x, best.y - me.y) || 1;
-      input.aimx = (best.x - me.x) / d;
-      input.aimy = (best.y - me.y) / d;
-    } else if (mx !== 0 || my !== 0) {
+    // attack in the direction the character is facing (= last move dir);
+    // no auto-aim override toward the nearest enemy
+    input.autoAim = false;
+    if (mx !== 0 || my !== 0) {
       // screen move dir -> world dir
       let wx = (mx / 32 + my / 16) / 2;
       let wy = (my / 16 - mx / 32) / 2;
@@ -768,7 +763,7 @@ function computeInput() {
     }
   }
 }
-setInterval(() => {
+function sendInputNow() {
   if (gameState !== 'playing') return;
   try {
     computeInput();
@@ -779,7 +774,8 @@ setInterval(() => {
     });
     input.skill = false;
   } catch (e) { console.error('input error', e); }
-}, 50);
+}
+setInterval(sendInputNow, 33);
 
 // ---------------- HUD & events ----------------
 function updateHUD(msg) {
@@ -883,7 +879,8 @@ function spawnParticles(x, y, color, count, speed) {
 // ---------------- rendering ----------------
 const TILE_W = 64, TILE_H = 32;
 function zoomLevel() {
-  return Math.max(0.68, Math.min(1.18, Math.min(viewW / 880, viewH / 620)));
+  // wider field of view, especially on portrait phones
+  return Math.max(0.5, Math.min(1.0, Math.min(viewW / 1180, viewH / 820)));
 }
 function project(x, y, z) {
   const zoom = zoomLevel();
@@ -911,11 +908,58 @@ function getWhiteSprite(name) {
   whiteSpriteCache.set(name, c);
   return c;
 }
+// local prediction for own character so movement reacts immediately
+// instead of waiting for the server round-trip
+let predicted = null;
+const CLASS_SPEED = { knight: 3.15, mage: 3.0, archer: 3.35, healer: 3.2 };
+function canStand(x, y) {
+  if (!mapData) return true;
+  const r = 0.26;
+  for (const [ox, oy] of [[-r, -r], [r, -r], [-r, r], [r, r]]) {
+    const tx = Math.floor(x + ox), ty = Math.floor(y + oy);
+    if (tx < 0 || ty < 0 || tx >= mapData.w || ty >= mapData.h) return false;
+    if (mapData.tiles[ty * mapData.w + tx] !== 1) return false;
+  }
+  return true;
+}
+function updatePrediction(dt) {
+  const me = myPlayer();
+  if (!me || me.dead || me.downed || gameState !== 'playing') { predicted = null; return; }
+  if (!predicted || Math.hypot(me.x - predicted.x, me.y - predicted.y) > 2.5) {
+    predicted = { x: me.x, y: me.y };
+  }
+  let mx = 0, my = 0;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) my -= 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) my += 1;
+  if (touchMove.active) { mx = touchMove.x; my = touchMove.y; }
+  const mLen = Math.hypot(mx, my);
+  if (mLen > 0.12) {
+    let wx = (mx / 32 + my / 16) / 2;
+    let wy = (my / 16 - mx / 32) / 2;
+    const wLen = Math.hypot(wx, wy) || 1;
+    wx /= wLen; wy /= wLen;
+    const speed = (CLASS_SPEED[me.cls] || 3.15) * (me.shield ? 0.55 : 1) * Math.min(1, mLen);
+    const nx = predicted.x + wx * speed * dt;
+    const ny = predicted.y + wy * speed * dt;
+    if (canStand(nx, predicted.y)) predicted.x = nx;
+    if (canStand(predicted.x, ny)) predicted.y = ny;
+    // gentle reconciliation toward the authoritative position
+    const k = 1 - Math.exp(-dt * 2.5);
+    predicted.x += (me.x - predicted.x) * k;
+    predicted.y += (me.y - predicted.y) * k;
+  } else {
+    const k = 1 - Math.exp(-dt * 12);
+    predicted.x += (me.x - predicted.x) * k;
+    predicted.y += (me.y - predicted.y) * k;
+  }
+}
 function smoothedPos(kind, id, x, y, dt) {
   const key = kind + ':' + id;
   let cur = renderPos.get(key);
   if (!cur) { cur = { x, y }; renderPos.set(key, cur); }
-  const k = 1 - Math.exp(-dt * 16);
+  const k = 1 - Math.exp(-dt * 20);
   cur.x += (x - cur.x) * k;
   cur.y += (y - cur.y) * k;
   if (Math.hypot(x - cur.x, y - cur.y) > 6) { cur.x = x; cur.y = y; }
@@ -955,7 +999,7 @@ function frame(now) {
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = false;
-    if (gameState === 'playing' && mapData && snapshot) { drawGame(dt); drawOkCount++; }
+    if (gameState === 'playing' && mapData && snapshot) { updatePrediction(dt); drawGame(dt); drawOkCount++; }
     else drawBackdrop(dt);
   } catch (e) {
     // never let a render exception kill the loop
@@ -1035,8 +1079,10 @@ function drawGame(dt) {
   let camTarget = me;
   if (me && me.dead) camTarget = players.find((p) => !p.dead && !p.downed) || me;
   if (camTarget) {
-    const rp = smoothedPos('p', camTarget.id, camTarget.x, camTarget.y, dt);
-    const k = 1 - Math.exp(-dt * 7);
+    const rp = (camTarget === me && predicted)
+      ? predicted
+      : smoothedPos('p', camTarget.id, camTarget.x, camTarget.y, dt);
+    const k = 1 - Math.exp(-dt * 11);
     camera.x += (rp.x - camera.x) * k;
     camera.y += (rp.y - camera.y) * k;
     if (Math.hypot(rp.x - camera.x, rp.y - camera.y) > 8) { camera.x = rp.x; camera.y = rp.y; }
@@ -1060,7 +1106,7 @@ function drawGame(dt) {
   const drawables = [];
   const torches = [];
   const camTx = Math.floor(camera.x), camTy = Math.floor(camera.y);
-  const R = 17;
+  const R = 23;
   for (let ty = camTy - R; ty <= camTy + R; ty++) {
     for (let tx = camTx - R; tx <= camTx + R; tx++) {
       if (tx < 0 || ty < 0 || tx >= mapData.w || ty >= mapData.h) continue;
@@ -1097,7 +1143,7 @@ function drawGame(dt) {
     addObj('enemy', rp.x, rp.y, e);
   }
   for (const p of players) {
-    const rp = smoothedPos('p', p.id, p.x, p.y, dt);
+    const rp = (p.id === myId && predicted) ? predicted : smoothedPos('p', p.id, p.x, p.y, dt);
     addObj('player', rp.x, rp.y, p);
   }
   drawables.sort((a, b) => a.sort - b.sort);
@@ -1552,7 +1598,7 @@ function drawDarkness(players, torches, zoom) {
   for (const p of players) {
     const rp = renderPos.get('p:' + p.id) || p;
     const s = project(rp.x, rp.y, 0.5);
-    hole(s.x, s.y, (p.id === myId ? 300 : 215) * zoom, 0.96);
+    hole(s.x, s.y, p.id === myId ? Math.max(300 * zoom, Math.min(viewW, viewH) * 0.62) : 215 * zoom, 0.96);
   }
   for (const t of torches) {
     const s = project(t.x, t.y, 0.9);
