@@ -664,34 +664,56 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   const base = $('stick-base');
   const knob = $('stick-knob');
   let stickId = null;
+  let origin = null; // floating stick: origin follows where the thumb lands
   function setKnob(dx, dy) {
     knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
+  function start(t) {
+    stickId = t.identifier;
+    origin = { x: t.clientX, y: t.clientY };
+    const r = base.offsetWidth / 2;
+    base.style.left = `${Math.max(4, Math.min(viewW - base.offsetWidth - 4, t.clientX - r))}px`;
+    base.style.top = `${Math.max(4, Math.min(viewH - base.offsetHeight - 4, t.clientY - r))}px`;
+    base.style.bottom = 'auto';
+    move(t);
+  }
   base.addEventListener('touchstart', (e) => {
     e.preventDefault();
-    const t = e.changedTouches[0];
-    stickId = t.identifier;
-    move(t);
+    start(e.changedTouches[0]);
   }, { passive: false });
-  base.addEventListener('touchmove', (e) => {
+  // touching anywhere on the left side of the screen starts the stick there
+  canvas.addEventListener('touchstart', (e) => {
+    if (gameState !== 'playing' || stickId !== null) return;
+    const t = e.changedTouches[0];
+    if (t.clientX > viewW * 0.55) return;
     e.preventDefault();
-    for (const t of e.changedTouches) if (t.identifier === stickId) move(t);
+    start(t);
+  }, { passive: false });
+  window.addEventListener('touchmove', (e) => {
+    if (stickId === null) return;
+    for (const t of e.changedTouches) if (t.identifier === stickId) { e.preventDefault(); move(t); }
   }, { passive: false });
   const end = (e) => {
     for (const t of e.changedTouches) {
       if (t.identifier === stickId) {
         stickId = null;
+        origin = null;
         touchMove = { x: 0, y: 0, active: false };
         setKnob(0, 0);
+        base.style.left = '';
+        base.style.top = '';
+        base.style.bottom = '';
       }
     }
   };
-  base.addEventListener('touchend', end);
-  base.addEventListener('touchcancel', end);
+  window.addEventListener('touchend', end);
+  window.addEventListener('touchcancel', end);
   function move(t) {
     const rect = base.getBoundingClientRect();
-    let dx = t.clientX - (rect.left + rect.width / 2);
-    let dy = t.clientY - (rect.top + rect.height / 2);
+    const cx = origin ? origin.x : rect.left + rect.width / 2;
+    const cy = origin ? origin.y : rect.top + rect.height / 2;
+    let dx = t.clientX - cx;
+    let dy = t.clientY - cy;
     const len = Math.hypot(dx, dy);
     const max = rect.width / 2 - 8;
     if (len > max) { dx = dx / len * max; dy = dy / len * max; }
@@ -912,7 +934,7 @@ function getWhiteSprite(name) {
 // local prediction for own character so movement reacts immediately
 // instead of waiting for the server round-trip
 let predicted = null;
-const CLASS_SPEED = { knight: 3.15, mage: 3.0, archer: 3.35, healer: 3.2 };
+const CLASS_SPEED = { knight: 3.5, mage: 3.35, archer: 3.7, healer: 3.55 };
 function canStand(x, y) {
   if (!mapData) return true;
   const r = 0.26;
@@ -947,7 +969,7 @@ function updatePrediction(dt) {
     if (canStand(nx, predicted.y)) predicted.x = nx;
     if (canStand(predicted.x, ny)) predicted.y = ny;
     // gentle reconciliation toward the authoritative position
-    const k = 1 - Math.exp(-dt * 2.5);
+    const k = 1 - Math.exp(-dt * 1.2);
     predicted.x += (me.x - predicted.x) * k;
     predicted.y += (me.y - predicted.y) * k;
   } else {
@@ -1481,6 +1503,23 @@ function drawHpBar(cx, top, w, frac, color) {
   ctx.fillRect(cx - bw / 2, top - 8, bw * Math.max(0, Math.min(1, frac)), 5);
 }
 function drawPlayer(x, y, zoom, p) {
+  // facing indicator for own character: shows where attacks will go
+  if (p.id === myId && !p.dead && !p.downed) {
+    const ang = Math.atan2(input.aimy, input.aimx);
+    let sx = (Math.cos(ang) - Math.sin(ang)) * 32;
+    let sy = (Math.cos(ang) + Math.sin(ang)) * 16;
+    const sl = Math.hypot(sx, sy) || 1;
+    sx /= sl; sy /= sl;
+    const c = project(x, y, 0);
+    const ax = c.x + sx * 30 * zoom, ay = c.y + sy * 30 * zoom;
+    ctx.fillStyle = 'rgba(255,209,102,0.9)';
+    ctx.beginPath();
+    ctx.moveTo(ax + sx * 9 * zoom, ay + sy * 9 * zoom);
+    ctx.lineTo(ax - sy * 6 * zoom, ay + sx * 6 * zoom);
+    ctx.lineTo(ax + sy * 6 * zoom, ay - sx * 6 * zoom);
+    ctx.closePath();
+    ctx.fill();
+  }
   const heights = { knight: 58, mage: 58, archer: 56, healer: 56 };
   const info = drawSprite(p.cls, x, y, zoom, {
     height: heights[p.cls] || 56,

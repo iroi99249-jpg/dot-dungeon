@@ -99,7 +99,7 @@ html, body {
   color: #eaf6f8; font-weight: 800; font-size: 15px; pointer-events: auto;
 }
 .tbtn:active, .tbtn.pressed { background: rgba(85,214,245,.45); }
-.tbtn.big { width: 88px; height: 88px; right: 0; bottom: 0; font-size: 18px; border-color: #ffd166; }
+.tbtn.big { width: 96px; height: 96px; right: 0; bottom: 0; font-size: 19px; border-color: #ffd166; }
 .tbtn.small { width: 58px; height: 58px; font-size: 12px; }
 #btn-dodge { right: 96px; bottom: 6px; }
 #btn-skill { right: 8px; bottom: 100px; }

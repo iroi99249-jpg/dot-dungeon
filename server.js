@@ -52,10 +52,10 @@ const newToken = () => crypto.randomBytes(18).toString('hex');
 
 // ---------- game data ----------
 const CLASSES = {
-  knight: { name: '騎士', hp: 150, speed: 3.15, atk: 15, atkCd: 0.45, range: 1.3, skillCd: 7 },
-  mage:   { name: '魔法使い', hp: 85, speed: 3.0, atk: 19, atkCd: 0.85, range: 5.2, skillCd: 9 },
-  archer: { name: '弓使い', hp: 100, speed: 3.35, atk: 13, atkCd: 0.5, range: 7.5, skillCd: 6 },
-  healer: { name: '回復役', hp: 105, speed: 3.2, atk: 9, atkCd: 0.6, range: 5.5, skillCd: 9 },
+  knight: { name: '騎士', hp: 150, speed: 3.5, atk: 15, atkCd: 0.4, range: 1.45, skillCd: 7 },
+  mage:   { name: '魔法使い', hp: 85, speed: 3.35, atk: 19, atkCd: 0.8, range: 5.2, skillCd: 9 },
+  archer: { name: '弓使い', hp: 100, speed: 3.7, atk: 13, atkCd: 0.45, range: 7.5, skillCd: 6 },
+  healer: { name: '回復役', hp: 105, speed: 3.55, atk: 9, atkCd: 0.55, range: 5.5, skillCd: 9 },
 };
 const ENEMY_TYPES = {
   slime:    { hp: 34, speed: 1.15, atk: 8, range: 0.85, atkCd: 1.0, aggro: 6, gold: [4, 12], radius: 0.34 },
@@ -710,8 +710,24 @@ function nearestEnemy(room, x, y, maxDist) {
 function playerAttack(room, p) {
   const c = CLASSES[p.cls];
   const atk = c.atk + p.equipAtk;
-  const aimAng = Math.atan2(p.input.aimy, p.input.aimx);
+  let aimAng = Math.atan2(p.input.aimy, p.input.aimx);
+  // gentle aim assist: snap toward an enemy already inside the facing cone,
+  // so attacks land where the character is pointing without auto-aiming
+  let best = null, bestScore = Infinity;
+  for (const e of room.enemies) {
+    if (e.dead) continue;
+    const d = dist(p, e);
+    if (d > c.range + 1.6) continue;
+    const ang = Math.atan2(e.y - p.y, e.x - p.x);
+    const diff = angleDiff(ang, aimAng);
+    if (diff > 0.62) continue;
+    const score = diff * 2 + d * 0.15;
+    if (score < bestScore) { bestScore = score; best = { e, ang }; }
+  }
+  if (best) aimAng = best.ang;
   p.facing = aimAng;
+  // small step into the attack so melee reach feels generous
+  if (p.cls === 'knight') moveEntity(room, p, Math.cos(aimAng) * 0.16, Math.sin(aimAng) * 0.16, 0.28);
   if (p.cls === 'knight') {
     pushEvent(room, { kind: 'slash', x: p.x, y: p.y, ang: aimAng });
     for (const e of room.enemies) {
@@ -905,11 +921,16 @@ function tick(room) {
       p.dodgeDx = dx; p.dodgeDy = dy; p.dodgeT = 0.18; p.dodgeCd = 1.15;
       pushEvent(room, { kind: 'dodge', x: p.x, y: p.y });
     }
-    if (inp.attack && p.atkCd <= 0) {
+    // attack buffering: a tap slightly before cooldown ends still attacks
+    if (inp.attack && !p.prevAttack && p.atkCd > 0) p.attackBufferT = 0.28;
+    p.attackBufferT = Math.max(0, (p.attackBufferT || 0) - dt);
+    if ((inp.attack || p.attackBufferT > 0) && p.atkCd <= 0) {
+      p.attackBufferT = 0;
       p.atkCd = CLASSES[p.cls].atkCd;
       playerAttack(room, p);
       if (room.state !== 'playing') return;
     }
+    p.prevAttack = !!inp.attack;
     if (inp.skill && p.skillCd <= 0) {
       playerSkill(room, p);
       if (room.state !== 'playing') return;
