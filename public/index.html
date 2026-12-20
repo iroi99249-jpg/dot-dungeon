@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>ドットダンジョン</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="hud-top-left">
+    <div id="floor-label">地下1階</div>
+    <div id="loot-label">💰 0</div>
+  </div>
+  <canvas id="minimap" width="132" height="132"></canvas>
+  <div id="party"></div>
+  <div id="boss-bar" class="hidden"><div id="boss-name">ボス</div><div id="boss-hp-wrap"><div id="boss-hp"></div></div></div>
+  <div id="my-status">
+    <div id="my-hp-wrap"><div id="my-hp"></div><span id="my-hp-text"></span></div>
+    <div id="my-icons">
+      <span id="potion-label">🧪×2</span>
+      <span id="skill-label">スキル</span>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <div id="interact-prompt" class="hidden"></div>
+  <div id="downed-banner" class="hidden">倒れている… 仲間の救助を待とう</div>
+</div>
+
+<!-- Touch controls -->
+<div id="touch-ui" class="hidden">
+  <div id="stick-base"><div id="stick-knob"></div></div>
+  <div id="touch-buttons">
+    <button id="btn-skill" class="tbtn small">スキル</button>
+    <button id="btn-act" class="tbtn small">調べる</button>
+    <button id="btn-dodge" class="tbtn">回避</button>
+    <button id="btn-attack" class="tbtn big">攻撃</button>
+    <button id="btn-potion" class="tbtn small">薬</button>
+  </div>
+</div>
+
+<!-- Title / lobby overlay -->
+<div id="overlay">
+  <div id="panel">
+    <h1>ドットダンジョン</h1>
+    <p class="sub">斜め視点ドット絵・1〜4人協力ダンジョン探索</p>
+
+    <div id="view-title">
+      <label class="field">名前
+        <input id="name-input" maxlength="12" placeholder="冒険者" autocomplete="off">
+      </label>
+      <div class="field-label">職業</div>
+      <div id="class-select"></div>
+      <div id="equip-summary"></div>
+      <div id="inventory"></div>
+      <button id="btn-create" class="primary">部屋を作る</button>
+      <div class="join-row">
+        <input id="code-input" maxlength="6" placeholder="部屋コード" autocomplete="off" autocapitalize="characters">
+        <button id="btn-join">参加する</button>
+      </div>
+      <button id="btn-solo">1人で潜る</button>
+      <div id="title-error" class="error"></div>
+      <details id="howto">
+        <summary>遊び方</summary>
+        <ul>
+          <li>部屋コードで集まって、最大4人で協力。1人でもOK</li>
+          <li>ダンジョンは入るたびに形が変わる。階段で深く潜り、5階のボスを倒すと帰還ポータルが開く</li>
+          <li>深く潜るほど良い宝が出るけど、全滅するとその探索の宝は失う。入口から早めに帰るのも手</li>
+          <li>倒れた仲間は近くで「調べる」長押しで救助できる</li>
+          <li>弓使いだけ罠が見える。騎士は盾で守り、魔法使いは範囲攻撃、回復役は回復と救助が得意</li>
+          <li>PC: WASD移動 / マウス向き / クリック攻撃 / Shift回避 / Fスキル / E調べる / Q回復薬</li>
+          <li>iPhone: 左スティック移動 / 右ボタンで攻撃・回避・スキル・調べる</li>
+        </ul>
+      </details>
+    </div>
+
+    <div id="view-lobby" class="hidden">
+      <div class="room-code-label">部屋コード</div>
+      <div class="room-code-row">
+        <span id="room-code">------</span>
+        <button id="btn-copy">コピー</button>
+      </div>
+      <div class="field-label">職業</div>
+      <div id="class-select-lobby"></div>
+      <div class="field-label">メンバー</div>
+      <ul id="member-list"></ul>
+      <button id="btn-start" class="primary">ダンジョンへ出発</button>
+      <div id="lobby-note"></div>
+      <button id="btn-leave">部屋を出る</button>
+    </div>
+
+    <div id="view-result" class="hidden">
+      <h2 id="result-title">帰還した！</h2>
+      <p id="result-reason"></p>
+      <div id="result-loot"></div>
+      <button id="btn-result-lobby" class="primary">ロビーに戻る</button>
+    </div>
+  </div>
+</div>
+
+<button id="btn-mute" title="音のオン/オフ">🔊</button>
+<script src="client.js"></script>
+</body>
+</html>
