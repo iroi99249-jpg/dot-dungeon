@@ -1155,6 +1155,12 @@ function drawGame(dt) {
         const floorSE = isFloorTile(tx + 1, ty) || isFloorTile(tx, ty + 1);
         const floorNW = isFloorTile(tx - 1, ty) || isFloorTile(tx, ty - 1);
         if (!floorSE && !floorNW) continue;
+        // hide isolated wall fragments: a wall shows only next to seen floor
+        if (vis) {
+          const nearSeenFloor = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oy]) =>
+            isFloorTile(tx + ox, ty + oy) && visible.has((ty + oy) * mapData.w + (tx + ox)));
+          if (!nearSeenFloor) continue;
+        }
         const tall = floorSE && !floorNW;
         const medium = floorSE && floorNW;
         drawables.push({ sort: tx + ty, kind: 'wall', tx, ty, tall, medium, dim });
